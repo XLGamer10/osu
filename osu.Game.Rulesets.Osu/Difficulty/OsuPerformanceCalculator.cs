@@ -285,13 +285,13 @@ namespace osu.Game.Rulesets.Osu.Difficulty
             double skillMeh = inferenceSkillBayesian(amountHitObjectsWithAccuracy - countGreat - countMeh, countMiss, accuracyDifficulty * 0.05, amountHitObjectsWithAccuracy * 0.1);
 
             double accuracyValue = DiffUtils.Norm(2, skillGreat, skillMeh, skillOk);
-            double accuracyHitObjectsWithAccuracy = Math.Max((amountHitObjectsWithAccuracy - 2.0 * countOk/3.0 - 5.0 * countMeh/6.0 - countMiss)/amountHitObjectsWithAccuracy, 0);
+            double accuracyHitObjectsWithAccuracy = Math.Max((amountHitObjectsWithAccuracy - 2.0 * countOk / 3.0 - 5.0 * countMeh / 6.0 - countMiss) / amountHitObjectsWithAccuracy, 0);
 
             double skillOverall = inferenceSkillBayesian(amountHitObjectsWithAccuracy, totalImperfectHits, accuracyDifficulty, amountHitObjectsWithAccuracy);
             double highAccuracyBuff = 0.9 + 0.3 * DiffUtils.Pow(skillOverall / skillPerfect, 2);
 
             accuracyValue = Math.Max(0, accuracyValue);
-            accuracyValue = DiffUtils.Pow(accuracyValue, 0.5) * 0.41 * highAccuracyBuff * Math.Pow(accuracyHitObjectsWithAccuracy, 1.5);
+            accuracyValue = DiffUtils.Pow(accuracyValue, 0.5) * 0.54 * highAccuracyBuff * Math.Pow(accuracyHitObjectsWithAccuracy, 1.5);
 
             // Increasing the accuracy value by object count for Blinds isn't ideal, so the minimum buff is given.
             if (mods.Any(m => m is OsuModBlinds))
@@ -541,7 +541,7 @@ namespace osu.Game.Rulesets.Osu.Difficulty
             const double z = 2.32634787404;
             double mu = alpha * DiffUtils.Pow(1 - 1 / (9 * alpha) + z * Math.Sqrt(1 / (9 * alpha)), 3);
 
-            double k = objectDifficulty / Math.Log(1 + (mu / objects));
+            double k = objectDifficulty / Math.Log(1 + mu / DiffUtils.Pow(objects, 1.075));
 
             return k * lerp;
         }
