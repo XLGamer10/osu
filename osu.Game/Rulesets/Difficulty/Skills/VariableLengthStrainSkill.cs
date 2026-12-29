@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using osu.Framework.Extensions;
 using osu.Game.Rulesets.Difficulty.Preprocessing;
+using osu.Game.Rulesets.Difficulty.Utils;
 using osu.Game.Rulesets.Mods;
 
 namespace osu.Game.Rulesets.Difficulty.Skills
@@ -35,11 +36,22 @@ namespace osu.Game.Rulesets.Difficulty.Skills
         private double currentSectionEnd;
 
         /// <summary>
-        /// The number of `MaxSectionLength` sections calculated such that enough of the difficulty value is preserved.
-        /// WARNING: This should be overridden if strains are ever used outside of <see cref="Skill.DifficultyValue"/>,
-        /// or if <see cref="Skill.DifficultyValue"/> is overridden to not use the default geometric sum. This should be removed
-        /// in the future when a better memory-saving technique is implemented.
+        /// Whether to use code optimisations specific to difficulty calculation with a geometric sum.
         /// </summary>
+        /// <remarks>
+        /// The optimisations remove strain peaks which are too deep to contribute to difficulty with a geometric sum.
+        /// Set this to false if all strain peaks are required (e.g. harmonic sum).
+        /// </remarks>
+        protected readonly bool UseGeometricSumOptimisations;
+
+        /// <summary>
+        /// The number of `MaxSectionLength` sections calculated such that enough of the difficulty value is preserved.
+        /// </summary>
+        /// <remarks>
+        /// Used only if <see cref="UseGeometricSumOptimisations"/> is set to true.
+        /// This variable operates under the assumption that final difficulty calculation uses a standard geometric sum,
+        /// and that <see cref="strainPeaks"/> is not required for any other purpose.
+        /// </remarks>
         private readonly double maxStoredLength;
 
         private readonly List<StrainPeak> strainPeaks = new List<StrainPeak>();
@@ -58,13 +70,15 @@ namespace osu.Game.Rulesets.Difficulty.Skills
         /// <param name="mods">The mods.</param>
         /// <param name="decayWeight">The weight by which each strain value decays.</param>
         /// <param name="maxSectionLength">The maximum length of each strain section.</param>
-        protected VariableLengthStrainSkill(Mod[] mods, double decayWeight = 0.9, int maxSectionLength = 400)
+        /// <param name="useGeometricSumOptimisations">Whether to use code optimisations specific to difficulty calculation with a geometric sum.</param>>
+        protected VariableLengthStrainSkill(Mod[] mods, double decayWeight = 0.9, int maxSectionLength = 400, bool useGeometricSumOptimisations = true)
             : base(mods)
         {
             DecayWeight = decayWeight;
             MaxSectionLength = maxSectionLength;
+            UseGeometricSumOptimisations = useGeometricSumOptimisations;
 
-            maxStoredLength = 11 / (1 - DecayWeight);
+            maxStoredLength = 11 / Math.Log(1 / DecayWeight);
         }
 
         /// <summary>
@@ -168,7 +182,22 @@ namespace osu.Game.Rulesets.Difficulty.Skills
         /// </summary>
         private void saveCurrentPeak(double sectionLength)
         {
-            strainPeaks.AddInPlace(new StrainPeak(currentSectionPeak, sectionLength));
+            if (finalPeak != null)
+            {
+                strainPeaks.Remove(finalPeak.Value);
+                finalPeak = null;
+            }
+
+            StrainPeak peak = new StrainPeak(currentSectionPeak, sectionLength);
+
+            strainPeaks.AddInPlace(peak);
+
+            if (UseGeometricSumOptimisations)
+                applyGeometricSumOptimisations(sectionLength);
+        }
+
+        private void applyGeometricSumOptimisations(double sectionLength)
+        {
             totalLength += sectionLength;
 
             // Remove from the back of our strain peaks if there's any which are too deep to contribute to difficulty.
@@ -200,7 +229,7 @@ namespace osu.Game.Rulesets.Difficulty.Skills
         /// <returns>The peak strain.</returns>
         protected abstract double CalculateInitialStrain(double time, DifficultyHitObject current);
 
-        private bool peaksFinalised;
+        private StrainPeak? finalPeak;
 
         /// <summary>
         /// Returns a live enumerable of the peak strains for each <see cref="MaxSectionLength"/> section of the beatmap,
@@ -208,10 +237,10 @@ namespace osu.Game.Rulesets.Difficulty.Skills
         /// </summary>
         public IEnumerable<StrainPeak> GetCurrentStrainPeaks()
         {
-            if (!peaksFinalised)
+            if (finalPeak == null)
             {
-                saveCurrentPeak(currentSectionEnd - currentSectionBegin);
-                peaksFinalised = true;
+                finalPeak = new StrainPeak(currentSectionPeak, currentSectionEnd - currentSectionBegin);
+                strainPeaks.AddInPlace(finalPeak.Value);
             }
 
             return strainPeaks;
@@ -226,19 +255,19 @@ namespace osu.Game.Rulesets.Difficulty.Skills
             if (ObjectDifficulties.Count == 0)
                 return 0.0;
 
-            double consistentTopStrain = difficultyValue * (1 - DecayWeight); // What would the top strain be if all strain values were identical
+            double consistentTopStrain = difficultyValue * Math.Log(1 / DecayWeight); // What would the top strain be if all strain values were identical
 
             if (consistentTopStrain == 0)
                 return ObjectDifficulties.Count;
 
             // Use a weighted sum of all strains. Constants are arbitrary and give nice values
-            return ObjectDifficulties.Sum(s => 1.1 / (1 + Math.Exp(-10 * (s / consistentTopStrain - 0.88))));
+            return ObjectDifficulties.Sum(s => DiffUtils.Logistic(s / consistentTopStrain, 0.88, 10, 1.1));
         }
 
         /// <summary>
         /// Used to store the difficulty of a section of a map.
         /// </summary>
-        public readonly struct StrainPeak : IComparable<StrainPeak>
+        public readonly record struct StrainPeak : IComparable<StrainPeak>
         {
             public StrainPeak(double value, double sectionLength)
             {

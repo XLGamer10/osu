@@ -1,11 +1,9 @@
 ﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
-using System;
 using osu.Game.Rulesets.Difficulty.Preprocessing;
 using osu.Game.Rulesets.Difficulty.Utils;
 using osu.Game.Rulesets.Osu.Difficulty.Preprocessing;
-using osu.Game.Rulesets.Osu.Objects;
 
 namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators.Speed
 {
@@ -20,37 +18,41 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators.Speed
         /// </summary>
         public static double EvaluateDifficultyOf(DifficultyHitObject current)
         {
-            if (current.BaseObject is Spinner)
-                return 0;
-
-            const double min_speed_bonus = 200; // 200 BPM 1/4th
-            const double speed_balancing_factor = 40;
-
             var osuCurrObj = (OsuDifficultyHitObject)current;
+            var osuPrevObj = (OsuDifficultyHitObject?)osuCurrObj.Previous();
 
-            double strainTime = osuCurrObj.AdjustedDeltaTime;
-            double doubleTapFeasibility = 1.0 - osuCurrObj.CalculateDoubleTapFeasibility((OsuDifficultyHitObject?)osuCurrObj.Next(0));
+            double deltaTime = osuCurrObj.AdjustedDeltaTime;
 
-            // Cap deltatime to the OD 300 hitwindow.
-            // 0.93 is derived from making sure 260bpm OD8 streams aren't nerfed harshly, whilst 0.92 limits the effect of the cap.
-            strainTime /= Math.Clamp((strainTime / osuCurrObj.HitWindowGreat) / 0.93, 0.92, 1);
+            if (osuPrevObj != null)
+            {
+                const double next_delta_influence_on_doubletaps = 0.65;
+
+                // If the current and prev object are a doubletappable double then we want to partially combine their delta times to treat it as a single press
+                double doubleTapFeasibility = osuCurrObj.CalculateDoubleTapFeasibility();
+
+                deltaTime += osuPrevObj.AdjustedDeltaTime *
+                             doubleTapFeasibility *
+                             next_delta_influence_on_doubletaps;
+            }
+
+            double speedDifficulty = calculateSpeedBonus(deltaTime);
+
+            return speedDifficulty;
+        }
+
+        private static double calculateSpeedBonus(double deltaTime)
+        {
+            const double min_speed_bonus = 200; // 200 BPM 1/4th
+            const double speed_balancing_factor = 44;
 
             // speedBonus will be 0.0 for BPM < 200
             double speedBonus = 0.0;
 
             // Add additional scaling bonus for streams/bursts higher than 200bpm
-            if (DiffUtils.MillisecondsToBPM(strainTime) > min_speed_bonus)
-                speedBonus = 0.75 * DiffUtils.Pow((DiffUtils.BPMToMilliseconds(min_speed_bonus) - strainTime) / speed_balancing_factor, 2);
+            if (DiffUtils.MillisecondsToBPM(deltaTime) > min_speed_bonus)
+                speedBonus = DiffUtils.Pow((DiffUtils.BPMToMilliseconds(min_speed_bonus) - deltaTime) / speed_balancing_factor, 2.1);
 
-            // Base difficulty with all bonuses
-            double speedDifficulty = (1 + speedBonus) * 1000 / strainTime;
-
-            speedDifficulty *= highBpmBonus(osuCurrObj.AdjustedDeltaTime);
-
-            // Apply penalty if there's doubletappable doubles
-            return speedDifficulty * doubleTapFeasibility;
+            return (1 + speedBonus) * 1000 / deltaTime;
         }
-
-        private static double highBpmBonus(double ms) => 1 / (1 - DiffUtils.Pow(0.3, ms / 1000));
     }
 }
